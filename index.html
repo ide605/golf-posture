@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Golf Posture Checker — Photo + Line Template</title>
+<style>
+  body{font-family:system-ui, -apple-system, "Hiragino Kaku Gothic ProN", "Segoe UI", Roboto, sans-serif; margin:12px; color:#222}
+  h1{font-size:1.1rem;margin:0 0 8px}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  #app{max-width:980px;margin:0 auto}
+  #canvasWrapper{position:relative;border:1px solid #ddd;background:#f8f8f8; width:100%; max-width:720px; aspect-ratio:3/4}
+  #photoCanvas{width:100%; height:100%; display:block}
+  svg.overlay{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+  .controls{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+  button, select, input[type=range]{padding:8px;border-radius:6px;border:1px solid #ccc;background:#fff}
+  .toolbox{display:flex;gap:6px;align-items:center}
+  #advice{margin-top:10px;padding:10px;border-radius:6px;background:#fff;border:1px solid #eee}
+  .marker{position:absolute;width:18px;height:18px;border-radius:50%;background:#ff6b6b;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.2);transform:translate(-50%,-50%);touch-action:none}
+  #markerContainer{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+  .marker.handle{background:#4d90fe}
+  label.small{font-size:0.85rem}
+  .hint{font-size:0.9rem;color:#555;margin-top:6px}
+</style>
+</head>
+<body>
+<div id="app">
+  <h1>Golf Posture Checker（写真＋線画テンプレ）</h1>
+
+  <div class="row">
+    <div style="flex:1 1 320px">
+      <div class="controls">
+        <input id="fileIn" type="file" accept="image/*" />
+        <button id="cameraBtn">カメラで撮る</button>
+        <select id="templateSelect">
+          <option value="side">側面テンプレート（横）</option>
+          <option value="front">正面テンプレート（正面）</option>
+        </select>
+        <button id="resetTemplate">テンプレ初期位置</button>
+        <button id="saveBtn">結果を保存</button>
+      </div>
+
+      <div id="canvasWrapper">
+        <canvas id="photoCanvas"></canvas>
+
+        <!-- SVG overlay (templates drawn here) -->
+        <svg class="overlay" id="svgOverlay" viewBox="0 0 1000 1333" preserveAspectRatio="xMidYMid meet">
+          <!-- Templates (paths will be transformed by JS) -->
+          <g id="templateSide" visibility="hidden" transform="translate(0,0)">
+            <!-- backbone line -->
+            <line x1="600" y1="180" x2="520" y2="520" stroke="#000" stroke-width="18" stroke-linecap="round" opacity="0.95"/>
+            <!-- shoulder line -->
+            <line x1="520" y1="220" x2="680" y2="220" stroke="#000" stroke-width="18" stroke-linecap="round"/>
+            <!-- hip line -->
+            <line x1="520" y1="420" x2="680" y2="420" stroke="#000" stroke-width="16" stroke-linecap="round"/>
+            <!-- legs -->
+            <path d="M520,520 L560,920" stroke="#000" stroke-width="14" stroke-linecap="round" fill="none"/>
+            <path d="M680,420 L700,920" stroke="#000" stroke-width="14" stroke-linecap="round" fill="none"/>
+            <!-- club -->
+            <line x1="520" y1="300" x2="900" y2="980" stroke="#000" stroke-width="12" stroke-linecap="round"/>
+            <circle cx="890" cy="980" r="18" fill="#000"/>
+            <text x="740" y="1020" font-size="44" text-anchor="middle">30°–40°</text>
+          </g>
+
+          <g id="templateFront" visibility="hidden" transform="translate(0,0)">
+            <!-- central spine -->
+            <line x1="500" y1="120" x2="500" y2="760" stroke="#000" stroke-width="18" stroke-linecap="round"/>
+            <!-- shoulders -->
+            <line x1="360" y1="220" x2="640" y2="220" stroke="#000" stroke-width="18" stroke-linecap="round"/>
+            <!-- waist -->
+            <line x1="380" y1="380" x2="620" y2="380" stroke="#000" stroke-width="14" stroke-linecap="round"/>
+            <!-- hips -->
+            <line x1="400" y1="520" x2="600" y2="520" stroke="#000" stroke-width="16" stroke-linecap="round"/>
+            <!-- legs simplified -->
+            <path d="M420,520 L420,980" stroke="#000" stroke-width="12" stroke-linecap="round"/>
+            <path d="M580,520 L580,980" stroke="#000" stroke-width="12" stroke-linecap="round"/>
+          </g>
+        </svg>
+
+        <!-- marker container -->
+        <div id="markerContainer"></div>
+      </div>
+
+      <div class="hint">使い方：写真をアップロード／撮影 → テンプレを選び位置・拡大・回転→ 赤い点（頭・肩・ウエスト・ヒップ・足）を写真上でタップして配置 → 「判定」ボタン（自動）で結果表示。</div>
+    </div>
+
+    <div style="flex:0 0 300px">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div>
+          <label class="small">テンプレ調整：拡大</label>
+          <input id="scaleRange" type="range" min="0.3" max="3" step="0.01" value="1" />
+        </div>
+        <div>
+          <label class="small">回転</label>
+          <input id="rotateRange" type="range" min="-45" max="45" step="0.5" value="0" />
+        </div>
+        <div>
+          <label class="small">X移動</label>
+          <input id="txRange" type="range" min="-400" max="400" step="1" value="0" />
+        </div>
+        <div>
+          <label class="small">Y移動</label>
+          <input id="tyRange" type="range" min="-400" max="400" step="1" value="0" />
+        </div>
+
+        <div>
+          <button id="placeMarkers">マーカーを配置（頭/肩/ウエスト/ヒップ/左足/右足）</button>
+          <button id="clearMarkers">マーカーをクリア</button>
+        </div>
+
+        <div>
+          <button id="analyzeBtn">判定してアドバイス</button>
+        </div>
+
+        <div id="advice"><strong>判定結果：</strong><div id="adviceText">写真を読み込んでください。</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/*
+  Golf Posture Checker — simple prototype
+  - No external libs, no server, runs in browser
+  - Photo placed on canvas, SVG template overlaid (viewBox 1000x1333)
+  - User places markers; code computes angles and gives advice
+*/
+
+// --- DOM
+const fileIn = document.getElementById('fileIn');
+const cameraBtn = document.getElementById('cameraBtn');
+const photoCanvas = document.getElementById('photoCanvas');
+const svgOverlay = document.getElementById('svgOverlay');
+const templateSide = document.getElementById('templateSide');
+const templateFront = document.getElementById('templateFront');
+const templateSelect = document.getElementById('templateSelect');
+const scaleRange = document.getElementById('scaleRange');
+const rotateRange = document.getElementById('rotateRange');
+const txRange = document.getElementById('txRange');
+const tyRange = document.getElementById('tyRange');
+const resetTemplate = document.getElementById('resetTemplate');
+const markerContainer = document.getElementById('markerContainer');
+const placeMarkersBtn = document.getElementById('placeMarkers');
+const clearMarkersBtn = document.getElementById('clearMarkers');
+const analyzeBtn = document.getElementById('analyzeBtn');
+const adviceText = document.getElementById('adviceText');
+const saveBtn = document.getElementById('saveBtn');
+
+const ctx = photoCanvas.getContext('2d');
+let currentImage = null;
+
+// template transform state (applies to both templates)
+let tplState = { scale:1, rotate:0, tx:0, ty:0 };
+
+// marker data
+let markers = []; // {id,name,xNorm,yNorm,el} coordinates normalized (0-1) relative to canvas
+
+// helpers for dimensions
+function fitCanvasToWrapper(){
+  const wrapper = document.getElementById('canvasWrapper');
+  const rect = wrapper.getBoundingClientRect();
+  photoCanvas.width = rect.width;
+  photoCanvas.height = rect.height;
+  svgOverlay.style.width = rect.width + 'px';
+  svgOverlay.style.height = rect.height + 'px';
+  markerContainer.style.width = rect.width + 'px';
+  markerContainer.style.height = rect.height + 'px';
+}
+window.addEventListener('resize', ()=>{ fitCanvasToWrapper(); redrawCanvas(); placeTemplate(); repositionMarkers(); });
+
+// initial
+fitCanvasToWrapper();
+placeTemplate();
+
+// --- File / Camera handling
+fileIn.addEventListener('change', e=>{
+  const f = e.target.files && e.target.files[0];
+  if(!f) return;
+  const url = URL.createObjectURL(f);
+  loadImage(url);
+});
+
+function loadImage(src){
+  const img = new Image();
+  img.onload = ()=>{
+    currentImage = img;
+    drawImageCover(img);
+    URL.revokeObjectURL(src);
+  };
+  img.src = src;
+}
+
+cameraBtn.addEventListener('click', async ()=>{
+  // open camera: capture a single frame
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    const v = document.createElement('video');
+    v.playsInline = true;
+    v.autoplay = true;
+    v.srcObject = stream;
+    await v.play();
+    // draw one frame into canvas
+    drawImageCover(v);
+    // stop stream tracks
+    stream.getTracks().forEach(t=>t.stop());
+  }catch(err){
+    alert('カメラを開けませんでした: ' + err.message);
+  }
+});
+
+// draw image/video onto canvas covering wrapper while keeping aspect ratio (contain vs cover chosen -> cover for full fill)
+function drawImageCover(imgOrVideo){
+  const w = photoCanvas.width, h = photoCanvas.height;
+  const ratio = (imgOrVideo.videoWidth || imgOrVideo.naturalWidth) / (imgOrVideo.videoHeight || imgOrVideo.naturalHeight);
+  // cover
+  let drawW = w, drawH = w / ratio;
+  if(drawH < h){ drawH = h; drawW = h * ratio; }
+  const dx = (w - drawW)/2, dy = (h - drawH)/2;
+  ctx.clearRect(0,0,w,h);
+  ctx.drawImage(imgOrVideo, dx, dy, drawW, drawH);
+  currentImage = { source: imgOrVideo, dx, dy, drawW, drawH };
+}
+
+// redraw canvas (called on resize)
+function redrawCanvas(){
+  if(!currentImage) { ctx.clearRect(0,0,photoCanvas.width, photoCanvas.height); return; }
+  drawImageCover(currentImage.source);
+}
+
+// --- Template overlay control
+function placeTemplate(){
+  // templateGroup is shown based on selection
+  const sel = templateSelect.value;
+  templateSide.setAttribute('visibility', sel === 'side' ? 'visible' : 'hidden');
+  templateFront.setAttribute('visibility', sel === 'front' ? 'visible' : 'hidden');
+  // apply transform (we use viewBox coords: center transform around 500,666)
+  const centerX = 500, centerY = 666;
+  const t = tplState;
+  const transform = `translate(${t.tx},${t.ty}) translate(${centerX},${centerY}) scale(${t.scale}) rotate(${t.rotate}) translate(${-centerX},${-centerY})`;
+  templateSide.setAttribute('transform', transform);
+  templateFront.setAttribute('transform', transform);
+}
+scaleRange.addEventListener('input', ()=>{ tplState.scale = parseFloat(scaleRange.value); placeTemplate(); });
+rotateRange.addEventListener('input', ()=>{ tplState.rotate = parseFloat(rotateRange.value); placeTemplate(); });
+txRange.addEventListener('input', ()=>{ tplState.tx = parseFloat(txRange.value); placeTemplate(); });
+tyRange.addEventListener('input', ()=>{ tplState.ty = parseFloat(tyRange.value); placeTemplate(); });
+resetTemplate.addEventListener('click', ()=>{
+  tplState = {scale:1, rotate:0, tx:0, ty:0};
+  scaleRange.value = tplState.scale;
+  rotateRange.value = tplState.rotate;
+  txRange.value = tplState.tx;
+  tyRange.value = tplState.ty;
+  placeTemplate();
+});
+
+// change template selection
+templateSelect.addEventListener('change', ()=>{ placeTemplate(); });
+
+// --- Markers: user places 6 markers in order: head, leftShoulder, rightShoulder, waist, hip, leftFoot, rightFoot
+const markerNamesSeq = ['head','leftShoulder','rightShoulder','waist','hip','leftFoot','rightFoot'];
+
+placeMarkersBtn.addEventListener('click', ()=>{
+  clearMarkers();
+  alert('写真上で赤い点をタップ（クリック）して、頭→左肩→右肩→ウエスト→ヒップ→左足→右足 の順に配置してください。');
+  // enable click placement
+  let idx = 0;
+  function onClickPlace(e){
+    const rect = photoCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    addMarkerAt(x / photoCanvas.width, y / photoCanvas.height, markerNamesSeq[idx]);
+    idx++;
+    if(idx >= markerNamesSeq.length){
+      photoCanvas.removeEventListener('click', onClickPlace);
+    }
+  }
+  photoCanvas.addEventListener('click', onClickPlace);
+});
+
+clearMarkersBtn.addEventListener('click', clearMarkers);
+
+function clearMarkers(){
+  markers.forEach(m=>m.el.remove());
+  markers = [];
+}
+
+// create marker element and make it draggable (for fine adjustment)
+function addMarkerAt(nx, ny, name){
+  const el = document.createElement('div');
+  el.className = 'marker';
+  el.title = name;
+  el.style.left = (nx * 100) + '%';
+  el.style.top = (ny * 100) + '%';
+  el.style.pointerEvents = 'auto';
+  markerContainer.appendChild(el);
+
+  // store
+  const data = { name, xNorm: nx, yNorm: ny, el };
+  markers.push(data);
+
+  // make draggable (mouse + touch)
+  let dragging = false;
+  function startDrag(e){
+    e.preventDefault();
+    dragging = true;
+    el.classList.add('handle');
+  }
+  function stopDrag(){ dragging = false; el.classList.remove('handle'); }
+  function move(e){
+    if(!dragging) return;
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const rect = markerContainer.getBoundingClientRect();
+    let nx2 = (clientX - rect.left) / rect.width;
+    let ny2 = (clientY - rect.top) / rect.height;
+    nx2 = Math.max(0, Math.min(1, nx2));
+    ny2 = Math.max(0, Math.min(1, ny2));
+    data.xNorm = nx2; data.yNorm = ny2;
+    el.style.left = (nx2 * 100) + '%';
+    el.style.top = (ny2 * 100) + '%';
+  }
+  el.addEventListener('mousedown', startDrag);
+  window.addEventListener('mouseup', stopDrag);
+  window.addEventListener('mousemove', move);
+  el.addEventListener('touchstart', startDrag, {passive:false});
+  window.addEventListener('touchend', stopDrag);
+  window.addEventListener('touchmove', move, {passive:false});
+}
+
+// reposition markers after resize
+function repositionMarkers(){
+  markers.forEach(m=>{
+    m.el.style.left = (m.xNorm * 100) + '%';
+    m.el.style.top = (m.yNorm * 100) + '%';
+  });
+}
+
+// --- Analysis: compute angles / symmetry and produce advice
+analyzeBtn.addEventListener('click', ()=>{
+  if(markers.length < markerNamesSeq.length){
+    alert('まずマーカーをすべて配置してください（頭・左肩・右肩・ウエスト・ヒップ・左足・右足）。');
+    return;
+  }
+  // map markers by name
+  const M = {};
+  markers.forEach(m=> M[m.name] = m);
+
+  // convert normalized coords to pixel coords on canvas
+  const toPx = (m)=> {
+    return { x: m.xNorm * photoCanvas.width, y: m.yNorm * photoCanvas.height };
+  };
+
+  const head = toPx(M.head), ls = toPx(M.leftShoulder), rs = toPx(M.rightShoulder),
+        waist = toPx(M.waist), hip = toPx(M.hip), lf = toPx(M.leftFoot), rf = toPx(M.rightFoot);
+
+  // helper: angle between two vectors, degrees
+  function angleOfVector(ax,ay,bx,by){
+    const vx = bx-ax, vy = by-ay;
+    return Math.atan2(vy,vx) * 180/Math.PI;
+  }
+  // angle between three points A-B-C at B (i.e., angle ABC)
+  function angleAt(A,B,C){
+    const v1x = A.x - B.x, v1y = A.y - B.y;
+    const v2x = C.x - B.x, v2y = C.y - B.y;
+    const dot = v1x*v2x + v1y*v2y;
+    const mag1 = Math.hypot(v1x,v1y), mag2 = Math.hypot(v2x,v2y);
+    if(mag1===0 || mag2===0) return 0;
+    let cos = dot / (mag1*mag2);
+    cos = Math.max(-1,Math.min(1,cos));
+    const rad = Math.acos(cos);
+    return rad * 180/Math.PI;
+  }
+
+  // 1) Shoulder line angle relative to horizontal
+  const shoulderAngle = angleOfVector(ls.x, ls.y, rs.x, rs.y); // degrees, 0 = rightward
+  const shoulderTilt = Math.abs(shoulderAngle); // near 0 horizontal; use deviation from 0 or 180
+  // normalize to 0..90
+  const shoulderDeviation = Math.min(Math.abs(shoulderAngle), Math.abs(shoulderAngle-180), Math.abs(shoulderAngle+180));
+
+  // 2) Hip line angle
+  const hipAngle = angleOfVector(hip.x - 100, hip.y, hip.x + 100, hip.y); // simplified horizontal check
+  // simpler: compute angle between left-right feet hip-level if we had both hips; but we have central hip marker -> use waist-hip relative?
+  // We'll compute waist-hip tilt via vector from waist to hip vs vertical
+  const waistHipAngle = angleOfVector(waist.x, waist.y, hip.x, hip.y); // angle from waist->hip
+  const verticalAngle = 90; // angle of downwards in our canvas y-positive downward; but we'll compute slope
+  // Instead use shoulder vs horizontal as main horizontal check
+
+  // 3) Spine lean: angle of vector from hip to head relative to vertical
+  const spineAngleDeg = angleOfVector(hip.x, hip.y, head.x, head.y); // angle in degrees from hip->head (0=right)
+  // compute deviation from upward direction (-90 deg)
+  const deviationFromVertical = Math.abs(spineAngleDeg + 90); // if spineAngleDeg = -90 -> 0 deviation
+  const spineForwardDeg = deviationFromVertical; // approx forward tilt in degrees (not exact 30-40 but proportional)
+
+  // 4) Foot stance width (normalized)
+  const footWidth = Math.hypot(lf.x - rf.x, lf.y - rf.y);
+  const canvasDiag = Math.hypot(photoCanvas.width, photoCanvas.height);
+  const footWidthNorm = footWidth / canvasDiag;
+
+  // 5) Left-right shoulder symmetry (x-centers)
+  const shoulderCenterX = (ls.x + rs.x) / 2;
+  const headCenterX = head.x;
+  const headOffset = (headCenterX - shoulderCenterX) / photoCanvas.width; // fraction of canvas
+
+  // Compose advice rules (simple, explainable)
+  const advice = [];
+  // shoulders
+  if(shoulderDeviation <= 6){
+    advice.push('肩の水平は良好です（傾き ≒ ' + shoulderDeviation.toFixed(1) + '°）。');
+  } else if(shoulderDeviation <= 12){
+    advice.push('肩がやや傾いています（傾き ≒ ' + shoulderDeviation.toFixed(1) + '°）。軽く調整しましょう。');
+  } else {
+    advice.push('肩の傾きが大きいです（傾き ≒ ' + shoulderDeviation.toFixed(1) + '°）。左肩/右肩の高さを揃えましょう。');
+  }
+
+  // spine forward (we map deviationFromVertical to approximate forward tilt)
+  // We expect about 30-40 degrees forward (from vertical). Our spineForwardDeg is just a proxy; we'll map it.
+  // For many camera angles proxies vary, but use thresholds:
+  if(spineForwardDeg >= 24 && spineForwardDeg <= 50){
+    advice.push('背骨の前傾は適切です（推定 ' + spineForwardDeg.toFixed(0) + '°）。');
+  } else if(spineForwardDeg < 24){
+    advice.push('前傾が浅めです。腰から前傾して30°程度を意識しましょう（胸を張りすぎないで）。');
+  } else {
+    advice.push('前傾が強めです。腰を保った自然な前傾（約30–40°）を意識してください。');
+  }
+
+  // head over shoulder check
+  if(Math.abs(headOffset) < 0.03){
+    advice.push('頭の位置は肩の中心上にあります（良好）。');
+  } else if(headOffset < 0){
+    advice.push('頭がやや左に寄っています。ボールに対して頭を中心に保ちましょう。');
+  } else {
+    advice.push('頭がやや右に寄っています。ボールから頭が離れていないか確認。');
+  }
+
+  // foot width simple check (heuristic)
+  if(footWidthNorm > 0.18 && footWidthNorm < 0.32){
+    advice.push('スタンス幅は標準的です。');
+  } else if(footWidthNorm <= 0.18){
+    advice.push('スタンスが狭い可能性があります。肩幅程度に広げると安定します。');
+  } else {
+    advice.push('スタンスが広めです。余計な緊張が入っていないか確認しましょう。');
+  }
+
+  // Output
+  adviceText.innerHTML = advice.map(s=>'• ' + s).join('<br>');
+
+  // draw overlay annotations onto canvas for save (temporary)
+  drawAnnotations({head, ls, rs, waist, hip, lf, rf, shoulderDeviation, spineForwardDeg});
+});
+
+// drawing annotations: draws small circles and guideline info
+function drawAnnotations(data){
+  // redraw image
+  redrawCanvas();
+  // draw overlay markers on canvas
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,100,100,0.9)';
+  ctx.strokeStyle = 'white';
+  ctx.lineWidth = 2;
+  [data.head, data.ls, data.rs, data.waist, data.hip, data.lf, data.rf].forEach(p=>{
+    ctx.beginPath(); ctx.arc(p.x, p.y, 10,0,Math.PI*2); ctx.fill(); ctx.stroke();
+  });
+  // draw shoulder line
+  ctx.beginPath(); ctx.moveTo(data.ls.x, data.ls.y); ctx.lineTo(data.rs.x, data.rs.y);
+  ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.lineWidth = 4; ctx.stroke();
+  // spine line
+  ctx.beginPath(); ctx.moveTo(data.hip.x, data.hip.y); ctx.lineTo(data.head.x, data.head.y);
+  ctx.strokeStyle = 'rgba(0,80,180,0.9)'; ctx.lineWidth=4; ctx.stroke();
+
+  // annotations text
+  ctx.fillStyle = '#000'; ctx.font = 'bold 16px sans-serif';
+  ctx.fillText('肩傾き: ' + data.shoulderDeviation.toFixed(1) + '°', 12, 22);
+  ctx.fillText('前傾(推定): ' + data.spineForwardDeg.toFixed(0) + '°', 12, 44);
+
+  ctx.restore();
+}
+
+// save: merge canvas + SVG overlay + markers into single image and download
+saveBtn.addEventListener('click', async ()=>{
+  // create a new offscreen canvas same size
+  const w = photoCanvas.width, h = photoCanvas.height;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  // draw photo (current)
+  g.drawImage(photoCanvas, 0, 0);
+  // draw SVG overlay (template)
+  // convert svgOverlay to dataURL
+  const svgClone = svgOverlay.cloneNode(true);
+  // Remove pointer-events / hide templates not visible
+  svgClone.querySelectorAll('[visibility="hidden"]').forEach(n=>n.remove());
+  // Ensure viewBox set
+  svgClone.setAttribute('width', w); svgClone.setAttribute('height', h);
+  const xml = new XMLSerializer().serializeToString(svgClone);
+  const svg64 = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+  const img = new Image();
+  img.onload = ()=>{
+    g.drawImage(img, 0, 0, w, h);
+    // draw markers (pixel positions)
+    markers.forEach(m=>{
+      const x = m.xNorm * w, y = m.yNorm * h;
+      g.fillStyle = '#ff6b6b'; g.beginPath(); g.arc(x,y,10,0,Math.PI*2); g.fill();
+      g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
+    });
+    // download
+    const a = document.createElement('a');
+    a.download = 'posture_check.png';
+    a.href = c.toDataURL('image/png');
+    a.click();
+  };
+  img.src = svg64;
+});
+
+// simple UX: clear markers if user clicks Clear
+clearMarkersBtn.addEventListener('click', ()=>{
+  clearMarkers();
+  adviceText.innerText = 'マーカーをクリアしました。';
+});
+
+// placeTemplate initially
+placeTemplate();
+
+</script>
+</body>
+</html>
